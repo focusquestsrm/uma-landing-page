@@ -160,34 +160,10 @@ const fields = {
 const placesDocument = makeDocument(fields);
 const placesContext = browserContext(placesDocument);
 placesContext.UMA_RUNTIME_CONFIG = { googleMapsBrowserKey: '' };
-let listener;
-let selectedPlace;
-let options;
-placesContext.google = { maps: { places: { Autocomplete: function (input, suppliedOptions) {
-  options = suppliedOptions;
-  this.addListener = function (name, callback) { assert.strictEqual(name, 'place_changed'); listener = callback; };
-  this.getPlace = function () { return selectedPlace; };
-} } } };
 vm.runInContext(placesSource, placesContext);
 assert.strictEqual(placesDocument.appended.length, 0, 'Missing Google key must preserve manual-only mode');
-placesContext.UMA_GOOGLE_PLACES.initializePlaces();
-assert.deepStrictEqual(JSON.parse(JSON.stringify(options.componentRestrictions)), { country: 'us' });
-selectedPlace = { address_components: [
-  { long_name: '123', short_name: '123', types: ['street_number'] },
-  { long_name: 'Main Street', short_name: 'Main St', types: ['route'] },
-  { long_name: 'Tampa', short_name: 'Tampa', types: ['locality'] },
-  { long_name: 'Florida', short_name: 'FL', types: ['administrative_area_level_1'] },
-  { long_name: '33602', short_name: '33602', types: ['postal_code'] }
-] };
-listener();
-assert.deepStrictEqual([
-  fields.lead_address_address_visible.value, fields.lead_address_address.value,
-  fields.lead_address_city.value, fields.lead_address_state.value, fields.lead_address_zip.value
-], ['123 Main Street', '123 Main Street', 'Tampa', 'FL', '33602']);
-const populated = fields.lead_address_address_visible.value;
-selectedPlace = { address_components: [] };
-listener();
-assert.strictEqual(fields.lead_address_address_visible.value, populated, 'Places failure must not erase manual input');
+assert.strictEqual(fields.lead_address_address_visible.value, 'Manual address', 'Missing Google key must not change manual input');
+// Suggestion, selection, and failure behavior is covered by checks/address-selection-qa.js.
 
 pages.forEach(function (page) {
   const text = page.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();

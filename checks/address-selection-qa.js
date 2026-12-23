@@ -6,148 +6,183 @@ const path = require('path');
 const vm = require('vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'src/js/google-places.js'), 'utf8');
+const IDS = ['lead_address_address_visible', 'lead_address_address', 'lead_address_city', 'lead_address_state', 'lead_address_zip'];
+const wait = function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
 
-function classList() {
-  const values = new Set();
-  return {
-    add: function (value) { values.add(value); },
-    remove: function (value) { values.delete(value); },
-    contains: function (value) { return values.has(value); }
-  };
-}
-
-function field(value) {
+function element(document) {
   const listeners = {};
-  return {
-    value: value || '',
-    disabled: false,
-    events: [],
-    focused: false,
-    blurred: false,
-    addEventListener: function (name, callback) { (listeners[name] || (listeners[name] = [])).push(callback); },
-    dispatchEvent: function (event) {
-      this.events.push(event.type);
-      (listeners[event.type] || []).forEach(function (callback) { callback(event); });
-      return !event.defaultPrevented;
-    },
-    focus: function () { this.focused = true; },
-    blur: function () { this.blurred = true; },
-    fire: function (name, event) { (listeners[name] || []).forEach(function (callback) { callback(event); }); }
+  const classes = new Set();
+  const node = {
+    value: '', disabled: false, hidden: false, events: [], children: [], attributes: {}, dataset: {}, style: {},
+    offsetTop: 0, offsetHeight: 0, offsetLeft: 0, offsetWidth: 0, nextSibling: null,
+    classList: { add: function (n) { classes.add(n); }, toggle: function (n, on) { on ? classes.add(n) : classes.delete(n); } },
+    setAttribute: function (n, v) { node.attributes[n] = v; },
+    removeAttribute: function (n) { delete node.attributes[n]; },
+    appendChild: function (child) { node.children.push(child); },
+    insertBefore: function (child) { node.children.push(child); },
+    addEventListener: function (n, cb) { (listeners[n] || (listeners[n] = [])).push(cb); },
+    dispatchEvent: function (event) { node.events.push(event.type); (listeners[event.type] || []).forEach(function (cb) { cb(event); }); },
+    focus: function () { document.activeElement = node; },
+    blur: function () { if (document.activeElement === node) { document.activeElement = null; node.dispatchEvent({ type: 'blur' }); } }
   };
+  let text = '';
+  Object.defineProperty(node, 'textContent', { get: function () { return text; }, set: function (v) { text = v; node.children = []; } });
+  return node;
 }
 
-function place(streetNumber, route, city, state, zip, cityType) {
-  return { address_components: [
-    streetNumber && { long_name: streetNumber, short_name: streetNumber, types: ['street_number'] },
-    route && { long_name: route, short_name: route, types: ['route'] },
-    city && { long_name: city, short_name: city, types: [cityType || 'locality'] },
-    state && { long_name: state, short_name: state, types: ['administrative_area_level_1'] },
-    zip && { long_name: zip, short_name: zip, types: ['postal_code'] }
-  ].filter(Boolean) };
+function components(number, route, city, state, zip, cityType) {
+  return [
+    number && { longText: number, shortText: number, types: ['street_number'] },
+    route && { longText: route, shortText: route, types: ['route'] },
+    city && { longText: city, shortText: city, types: [cityType || 'locality'] },
+    state && { longText: 'State name', shortText: state, types: ['administrative_area_level_1'] },
+    zip && { longText: zip, shortText: zip, types: ['postal_code'] }
+  ].filter(Boolean);
 }
 
 function setup(options) {
   options = options || {};
-  const fields = {
-    lead_address_address_visible: field(options.street || ''),
-    lead_address_address: field(options.street || ''),
-    lead_address_city: field(options.city || ''),
-    lead_address_state: field(options.state || ''),
-    lead_address_zip: field(options.zip || '')
-  };
   const documentEvents = [];
   const appended = [];
+  const requests = [];
   const document = {
-    body: { classList: classList() },
+    activeElement: null,
     head: { appendChild: function (node) { appended.push(node); } },
-    createElement: function () { return { dataset: {}, addEventListener: function (name, callback) { this['on' + name] = callback; } }; },
+    createElement: function () { return element(document); },
     getElementById: function (id) { return fields[id] || null; },
     dispatchEvent: function (event) { documentEvents.push(event); }
   };
-  let selectedPlace = null;
-  let placeChanged = null;
-  let constructorCount = 0;
-  let listenerCount = 0;
-  const Autocomplete = options.throwOnInitialize ? function () { throw new Error('blocked'); } : function (placesInput, suppliedOptions) {
-    constructorCount += 1;
-    this.input = placesInput;
-    this.options = suppliedOptions;
-    this.addListener = function (name, callback) {
-      assert.strictEqual(name, 'place_changed');
-      listenerCount += 1;
-      placeChanged = callback;
-      return { remove: function () { listenerCount -= 1; } };
-    };
-    this.getPlace = function () { return selectedPlace; };
+  const fields = {};
+  IDS.forEach(function (id) { fields[id] = element(document); });
+  const input = fields.lead_address_address_visible;
+  input.parentNode = element(document);
+  // Mirrors function2.js, which copies typed text to the submitted field.
+  input.addEventListener('input', function () { fields.lead_address_address.value = input.value; });
+  const places = {
+    AutocompleteSessionToken: function () {},
+    AutocompleteSuggestion: {
+      fetchAutocompleteSuggestions: async function (request) {
+        requests.push(request);
+        if (options.fail) throw new Error('rejected');
+        if (options.delay) await wait(options.delay);
+        return { suggestions: [0, 1].map(function (n) {
+          return { placePrediction: {
+            mainText: 'Result ' + n, secondaryText: 'City', text: 'Result ' + n + ', City',
+            toPlace: function () {
+              return { fetchFields: async function (wanted) {
+                assert.deepStrictEqual(Array.from(wanted.fields), ['addressComponents']);
+                if (options.detailsDelay) await wait(options.detailsDelay);
+                if (options.detailsFail) throw new Error('details');
+                this.addressComponents = options.components;
+              } };
+            }
+          } };
+        }) };
+      }
+    }
   };
   const context = vm.createContext({
-    document,
-    Event: function (type) { this.type = type; this.defaultPrevented = false; },
-    CustomEvent: function (type, init) { this.type = type; this.detail = init.detail; },
-    console,
-    encodeURIComponent
+    document, console, encodeURIComponent, setTimeout, clearTimeout,
+    Event: function (type) { this.type = type; },
+    CustomEvent: function (type, init) { this.type = type; this.detail = init.detail; }
   });
   context.window = context;
-  context.UMA_RUNTIME_CONFIG = { googleMapsBrowserKey: options.key === undefined ? 'unit-test-key-value-1234567890' : options.key };
-  context.google = { maps: { places: { Autocomplete } } };
+  context.UMA_RUNTIME_CONFIG = { googleMapsBrowserKey: options.key === undefined ? 'unit-key-value' : options.key };
+  if (!options.notLoaded) context.google = { maps: { places } };
   vm.runInContext(source, context);
   return {
-    context,
-    fields,
-    document,
-    documentEvents,
-    appended,
-    select: function (value) { selectedPlace = value; placeChanged(); },
-    counts: function () { return { constructorCount, listenerCount }; }
+    context, fields, input, documentEvents, appended, requests, places,
+    list: function () { return input.parentNode.children[0]; },
+    type: async function (text) { input.focus(); input.value = text; input.dispatchEvent({ type: 'input' }); await wait(290); },
+    key: function (name) { let stopped = false; input.dispatchEvent({ type: 'keydown', key: name, preventDefault: function () { stopped = true; } }); return stopped; },
+    values: function () { return IDS.map(function (id) { return fields[id].value; }); },
+    unlocked: function () { return IDS.every(function (id) { return fields[id].disabled === false; }); }
   };
 }
 
-['mouse', 'keyboard', 'touch'].forEach(function (mode, index) {
-  const test = setup();
-  const values = index === 1 ?
-    place('350', '5th Avenue', 'New York', 'NY', '10118') :
-    place('1600', 'Amphitheatre Parkway', 'Mountain View', 'CA', '94043');
-  test.select(values);
-  assert.strictEqual(test.fields.lead_address_address_visible.value, index === 1 ? '350 5th Avenue' : '1600 Amphitheatre Parkway', `${mode} street selection failed`);
-  assert.strictEqual(test.fields.lead_address_address.value, test.fields.lead_address_address_visible.value, `${mode} LeadHoop street mapping failed`);
-  assert.strictEqual(test.fields.lead_address_city.value, index === 1 ? 'New York' : 'Mountain View', `${mode} city population failed`);
-  assert.strictEqual(test.fields.lead_address_state.value, index === 1 ? 'NY' : 'CA', `${mode} state population failed`);
-  assert.strictEqual(test.fields.lead_address_zip.value, index === 1 ? '10118' : '94043', `${mode} ZIP population failed`);
-  ['lead_address_address_visible', 'lead_address_address', 'lead_address_city', 'lead_address_state', 'lead_address_zip'].forEach(function (id) {
-    assert.deepStrictEqual(test.fields[id].events.slice(-2), ['input', 'change'], `${mode} did not refresh ${id} validation`);
-    assert.strictEqual(test.fields[id].disabled, false, `${mode} locked ${id}`);
-  });
-  assert(test.document.body.classList.contains('uma-places-selection-complete'), `${mode} did not close suggestions`);
-});
+(async function () {
+  for (const mode of ['click', 'keyboard']) {
+    const test = setup({ components: components('350', '5th Avenue', 'New York', 'NY', '10118') });
+    await test.type('350 Fifth');
+    assert.strictEqual(test.requests.length, 1);
+    assert.deepStrictEqual(Array.from(test.requests[0].includedRegionCodes), ['us'], 'Suggestions must be U.S. only');
+    assert.strictEqual(test.list().hidden, false, 'Suggestions did not open');
+    assert.strictEqual(test.list().children.length, 3, 'Expected two suggestions and the Google Maps attribution');
+    assert.strictEqual(test.list().children[2].textContent, 'Google Maps');
+    if (mode === 'click') test.list().children[0].dispatchEvent({ type: 'click' });
+    else { assert(test.key('ArrowDown')); assert(test.key('Enter'), 'Enter must not submit the form'); }
+    await wait(300);
+    assert.deepStrictEqual(test.values(), ['350 5th Avenue', '350 5th Avenue', 'New York', 'NY', '10118'], mode + ' selection failed');
+    IDS.forEach(function (id) { assert.deepStrictEqual(test.fields[id].events.filter(function (n) { return n !== 'blur' && n !== 'keydown'; }).slice(-2), ['input', 'change']); });
+    assert.strictEqual(test.list().hidden, true, mode + ' did not close suggestions');
+    assert.strictEqual(test.requests.length, 1, 'Filling the fields triggered another Google request');
+  }
 
-const manual = setup({ key: '', street: '12 Manual Road', city: 'Austin', state: 'TX', zip: '78701' });
-assert.strictEqual(manual.appended.length, 0, 'Missing Google configuration must remain manual-only');
-assert.deepStrictEqual([
-  manual.fields.lead_address_address_visible.value,
-  manual.fields.lead_address_city.value,
-  manual.fields.lead_address_state.value,
-  manual.fields.lead_address_zip.value
-], ['12 Manual Road', 'Austin', 'TX', '78701'], 'Manual address entry was changed');
+  const manual = setup({ key: '', notLoaded: true });
+  await manual.type('12 Manual Road');
+  assert.strictEqual(manual.appended.length, 0, 'Missing key must remain manual-only');
+  assert.strictEqual(manual.fields.lead_address_address.value, '12 Manual Road');
 
-const failed = setup({ throwOnInitialize: true, street: '44 Manual Street' });
-assert.strictEqual(failed.context.UMA_GOOGLE_PLACES.initializePlaces(), null, 'Google failure must return to manual mode');
-assert.strictEqual(failed.fields.lead_address_address_visible.value, '44 Manual Street', 'Google failure erased manual entry');
-assert.strictEqual(failed.fields.lead_address_address_visible.disabled, false, 'Google failure locked manual entry');
+  const loading = setup({ notLoaded: true });
+  assert.strictEqual(loading.appended.length, 1, 'Google script was not requested');
+  loading.appended[0].dispatchEvent({ type: 'error' });
+  await loading.type('12 Manual Road');
+  assert(loading.unlocked() && loading.fields.lead_address_address.value === '12 Manual Road', 'Blocked script affected manual entry');
 
-const incomplete = setup({ street: '500 Example Avenue' });
-incomplete.select(place('500', 'Example Avenue', '', 'FL', '33602'));
-assert.strictEqual(incomplete.fields.lead_address_city.value, '', 'Incomplete result invented a city');
-assert(incomplete.fields.lead_address_city.focused, 'Incomplete result did not focus the missing city');
-assert(incomplete.documentEvents.some(function (event) { return event.type === 'uma:address-populated' && event.detail.missing.includes('lead_address_city'); }), 'Incomplete result was not reported');
+  const late = setup({ notLoaded: true });
+  late.context.google = { maps: { places: late.places } };
+  late.context.__umaGooglePlacesReady();
+  late.context.UMA_GOOGLE_PLACES.initializePlaces();
+  await late.type('350 Fifth');
+  assert.strictEqual(late.requests.length, 1, 'Repeated initialization duplicated listeners');
 
-const postalTown = setup();
-postalTown.select(place('1', 'Main Street', 'Doylestown', 'PA', '18901', 'postal_town'));
-assert.strictEqual(postalTown.fields.lead_address_city.value, 'Doylestown', 'postal_town city fallback failed');
+  const oldLibrary = setup({ notLoaded: true });
+  oldLibrary.context.google = { maps: { places: {} } };
+  assert.strictEqual(oldLibrary.context.UMA_GOOGLE_PLACES.initializePlaces(), false);
 
-const repeated = setup();
-repeated.context.UMA_GOOGLE_PLACES.initializePlaces();
-repeated.context.UMA_GOOGLE_PLACES.initializePlaces();
-assert.deepStrictEqual(repeated.counts(), { constructorCount: 1, listenerCount: 1 }, 'Repeated address-step navigation created duplicate Places listeners');
+  const rejected = setup();
+  await rejected.type('44 Man');
+  rejected.context.gm_authFailure();
+  assert.strictEqual(rejected.list().hidden, true);
+  await rejected.type('44 Manual Street');
+  assert.strictEqual(rejected.requests.length, 1, 'Requests continued after Google rejected the key');
+  assert(rejected.unlocked() && rejected.fields.lead_address_address.value === '44 Manual Street', 'Rejected key affected manual entry');
 
-assert.strictEqual(incomplete.fields.lead_address_address.value, '500 Example Avenue', 'Address must retain the approved LeadHoop field name/value');
-console.log('Google address mouse, keyboard, touch, fallback, persistence, and listener regressions passed.');
+  const failing = setup({ fail: true });
+  for (const text of ['44 M', '44 Ma', '44 Man', '44 Manu', '44 Manual Street']) await failing.type(text);
+  assert.strictEqual(failing.requests.length, 3, 'Repeated failures must stop requests');
+  assert(failing.unlocked() && failing.fields.lead_address_address.value === '44 Manual Street', 'Failed requests affected manual entry');
+
+  const incomplete = setup({ components: components('500', 'Example Avenue', '', 'FL', '33602') });
+  await incomplete.type('500 Example');
+  incomplete.list().children[0].dispatchEvent({ type: 'click' });
+  await wait(10);
+  assert.strictEqual(incomplete.fields.lead_address_city.value, '', 'Incomplete result invented a city');
+  assert.strictEqual(incomplete.context.document.activeElement, incomplete.fields.lead_address_city, 'Missing city was not focused');
+
+  const town = setup({ components: components('1', 'Main Street', 'Doylestown', 'PA', '18901', 'postal_town') });
+  await town.type('1 Main');
+  town.list().children[0].dispatchEvent({ type: 'click' });
+  await wait(10);
+  assert.strictEqual(town.fields.lead_address_city.value, 'Doylestown');
+
+  const details = setup({ detailsFail: true });
+  await details.type('9 Typed Road');
+  details.list().children[0].dispatchEvent({ type: 'click' });
+  await wait(10);
+  assert.strictEqual(details.fields.lead_address_address.value, '9 Typed Road', 'Failed details erased typed address');
+
+  const typing = setup({ detailsDelay: 100, components: components('1', 'Main Street', 'Tampa', 'FL', '33602') });
+  await typing.type('1 Main');
+  typing.list().children[0].dispatchEvent({ type: 'click' });
+  await typing.type('77 Other Road');
+  assert.strictEqual(typing.input.value, '77 Other Road', 'Late details overwrote newer typing');
+
+  const stale = setup({ delay: 60 });
+  await stale.type('350 F');
+  stale.input.blur();
+  await wait(100);
+  assert.strictEqual(stale.list().hidden, true, 'Suggestions opened after leaving the field');
+
+  console.log('Google address click, keyboard, fallback, rejected-key, and late-response regressions passed.');
+})().catch(function (error) { console.error(error); process.exit(1); });
