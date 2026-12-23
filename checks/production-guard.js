@@ -51,7 +51,7 @@ const checks = [
   ['Meta pixel configured', /3178962768924361/.test(publicSource)],
   ['Meta Lead gated by accepted outcome', /result\.outcome === 'accepted'[\s\S]*UMA_META\.fireLead/.test(publicSource)],
   ['Google key not hardcoded', !/AIza[0-9A-Za-z_-]{20,}/.test(publicSource)],
-  ['Google Places restricted to US', /componentRestrictions:\s*\{\s*country:\s*'us'\s*\}/.test(publicSource)],
+  ['Google Places restricted to US', /includedRegionCodes:\s*\[\s*'us'\s*\]/.test(publicSource)],
   ['separate redirect configuration', /acceptedRedirect[\s\S]*failedRedirect/.test(functionSource)],
   ['server classification', /outbound\.set\('lead\[test\]'/.test(functionSource)],
   ['client duplicate lock', /submissionInProgress/.test(publicSource)],

@@ -383,14 +383,50 @@ h2.section-title {
   display: none !important;
 }
 
-.pac-container {
-  z-index: 2147483647 !important;
-  max-height: 40vh;
-  overflow-y: auto;
+.uma-address-anchor {
+  position: relative;
 }
 
-.uma-places-selection-complete .pac-container {
-  display: none !important;
+.uma-address-suggestions {
+  position: absolute;
+  z-index: 1050;
+  max-height: 40vh;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #ced4da;
+  border-radius: 0 0 8px 8px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+}
+
+.uma-address-suggestions[hidden] {
+  display: none;
+}
+
+.uma-address-suggestion {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e9ecef;
+  color: #212529;
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.uma-address-suggestion span {
+  color: #5e5e5e;
+}
+
+.uma-address-suggestion:hover,
+.uma-address-suggestion.is-active {
+  background: #eef6f8;
+}
+
+.uma-address-attribution {
+  padding: 6px 12px;
+  color: #5e5e5e;
+  font-family: Roboto, Arial, sans-serif;
+  font-size: 12px;
+  text-align: right;
 }
 
 @media (max-width: 767px) {
